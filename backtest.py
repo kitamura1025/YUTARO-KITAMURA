@@ -172,7 +172,7 @@ def main():
     print("\n■ 要素グループごとの効果（確認用レース。市場オッズだけの値より大きければ効果あり）")
     groups = {"タイム・相手関係": ["speed_best", "speed_avg", "level"], "適性": ["course_fit", "going_fit", "experience"],
               "展開": ["front", "pace_fit"], "開催傾向": ["track_fit"],
-              "騎手・調教師": ["jockey", "trainer", "jockey_trainer", "jockey_course"], "血統": ["sire", "damsire"],
+              "騎手・調教師": ["jockey", "trainer", "jockey_course"], "血統": ["sire", "damsire"],
               "ローテ・その他": ["layoff", "weight_diff", "age", "inner"]}
     print(f"  市場オッズのみ {model.loglik(test, market):.4f}")
     for g, fs in groups.items():

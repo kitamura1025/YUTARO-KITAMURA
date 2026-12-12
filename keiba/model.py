@@ -14,7 +14,7 @@ PARAMS_FILE = Path(__file__).resolve().parent.parent / "params.json"
 # 向きが決まっている要素は、プラスの方向にしか効かせない（少ないデータで逆向きの重みが付くのを防ぐ）。
 # 例: 騎手の成績が良いほど勝率が下がる、のような不自然な学習結果は採用しない。
 POSITIVE_ONLY = {"speed_best", "speed_avg", "level", "course_fit", "going_fit", "jockey", "trainer",
-                 "jockey_trainer", "jockey_course", "sire", "damsire", "track_fit", "experience", "market"}
+                 "jockey_course", "sire", "damsire", "track_fit", "experience", "market"}
 
 
 def load_params():
