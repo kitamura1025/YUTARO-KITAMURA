@@ -3,15 +3,18 @@
 使い方:
   python3 backtest.py --collect 200     # 重賞を辿って検証レースを集める（初回は時間がかかる。キャッシュされる）
   python3 backtest.py --all             # キャッシュ済みの全クラスのレースも検証に使う（出走馬の成績・血統を取得）
+  python3 backtest.py --dirt 1000 --slow  # 土日のダートのレースを均等に1000R足す（1本ずつ3秒間隔・断られたら待つ）
   python3 backtest.py                   # 学習（古い7割）→ 検証（新しい3割）→ 全レースで再学習して params.json 保存
 
 検証レースは「今回の出走馬 → その過去の重賞 → その出走馬の過去の重賞…」と辿って集める。
 特徴量はすべてそのレースの日付より前の情報だけで作る。
 """
 import argparse
+import datetime as dt
 import json
 import math
 import pickle
+import random
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +51,42 @@ def collect(seed_race, limit, since):
     ids = sorted(races, key=races.get)
     RACES_FILE.write_text(json.dumps(ids))
     return ids
+
+
+def collect_dirt(n, since, until):
+    """since〜until の土日から、ダート（平地）のレースを日ごとに均等に n レース選ぶ。
+    重賞をたどる collect() は芝に偏るため（2026-12 時点でダートは全体の3%）。"""
+    d0, d1 = dt.date(*map(int, since.split("/"))), dt.date(*map(int, until.split("/")))
+    days = [d0 + dt.timedelta(i) for i in range((d1 - d0).days + 1)]
+    days = [d for d in days if d.weekday() >= 5]
+    per_day = {}
+    for i, d in enumerate(days):
+        try:
+            races = netkeiba.race_list(d.strftime("%Y%m%d"))
+        except Exception as ex:  # noqa: BLE001
+            print("skip", d, ex, flush=True)
+            continue
+        per_day[d] = sorted(rid for rid, (sf, _) in races.items() if sf == "ダ")
+        if i % 20 == 0:
+            print(f"  開催日の一覧 {i}/{len(days)}", flush=True)
+    rng = random.Random(0)
+    k = n / max(1, sum(1 for v in per_day.values() if v))
+    picked = []
+    for d, rids in sorted(per_day.items()):
+        take = int(k) + (rng.random() < k - int(k))
+        picked += rng.sample(rids, min(take, len(rids)))
+    ok = []
+    for i, rid in enumerate(picked):
+        try:
+            info, members = netkeiba.race_members(rid)
+            if info["surface"] == "ダ" and sum(1 for m in members if m["odds"]) >= 8:
+                ok.append(rid)
+        except Exception as ex:  # noqa: BLE001
+            print("skip", rid, ex, flush=True)
+        if i % 50 == 0:
+            print(f"  ダートのレース結果 {i}/{len(picked)}", flush=True)
+    print(f"  ダート {len(ok)}R を追加", flush=True)
+    return ok
 
 
 def build_race(rid):
@@ -149,9 +188,18 @@ def main():
     ap.add_argument("--since", default="2023/01/01")
     ap.add_argument("--rebuild", action="store_true", help="特徴量を作り直す")
     ap.add_argument("--all", action="store_true", help="キャッシュ済みの全クラスのレースも使う")
+    ap.add_argument("--dirt", type=int, help="土日のダートのレースをこの数だけ足す")
+    ap.add_argument("--until", default=(dt.date.today() - dt.timedelta(1)).strftime("%Y/%m/%d"))
+    ap.add_argument("--slow", action="store_true", help="1本ずつ3秒間隔で取得し、断られたら30分待つ（大量取得用）")
     a = ap.parse_args()
+    if a.slow:
+        netkeiba.WAIT, netkeiba.WAIT_ON_BLOCK = 3.0, True
+        prefetch.__defaults__ = (1,)
 
     ids = collect(a.seed, a.collect, a.since) if a.collect else json.loads(RACES_FILE.read_text())
+    if a.dirt:
+        ids = sorted(set(ids) | set(collect_dirt(a.dirt, a.since, a.until)))
+        RACES_FILE.write_text(json.dumps(ids))
     if a.all:
         ids = sorted(set(ids) | set(cached_races()))
         RACES_FILE.write_text(json.dumps(ids))

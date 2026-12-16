@@ -19,6 +19,7 @@ RACE = "https://race.netkeiba.com"
 
 DB = "https://db.netkeiba.com"
 WAIT = 0.7
+WAIT_ON_BLOCK = False  # True: サイトに断られたら（HTTP 400/403/429）30分待ってやり直す（長時間の取得用）
 
 
 class NotCached(Exception):
@@ -38,6 +39,34 @@ def fetch(url, refresh=False, max_age_days=None, wait=None, cached_only=False):
     if fresh:
         return path.read_text(encoding="utf-8")
     req = urllib.request.Request(url, headers={"User-Agent": UA})
+    for _ in range(24 if WAIT_ON_BLOCK else 1):
+        try:
+            raw = _get(req)
+            break
+        except urllib.error.HTTPError as ex:
+            if not WAIT_ON_BLOCK or ex.code not in (400, 403, 429) or _site_open():
+                raise  # このページだけの問題（存在しない等）はそのまま失敗にする
+            print(f"[{time.strftime('%m/%d %H:%M')}] netkeiba に断られた（{ex.code}）。30分待ってやり直します", flush=True)
+            time.sleep(1800)
+    else:
+        raise RuntimeError("12時間たっても netkeiba に接続できない")
+    enc = "euc-jp" if b"EUC-JP" in raw[:2000].upper() else "utf-8"
+    body = raw.decode(enc, errors="ignore")
+    path.write_text(body, encoding="utf-8")
+    time.sleep(WAIT if wait is None else wait)  # サイトに負荷をかけない
+    return body
+
+
+def _site_open():
+    time.sleep(5)
+    try:
+        _get(urllib.request.Request(f"{DB}/", headers={"User-Agent": UA}))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _get(req):
     for attempt in range(3):  # 一時的な通信エラー（タイムアウト等）は間を空けてやり直す
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -47,11 +76,7 @@ def fetch(url, refresh=False, max_age_days=None, wait=None, cached_only=False):
             if attempt == 2 or (isinstance(ex, urllib.error.HTTPError) and ex.code < 500):
                 raise
             time.sleep(10 * (attempt + 1))
-    enc = "euc-jp" if b"EUC-JP" in raw[:2000].upper() else "utf-8"
-    body = raw.decode(enc, errors="ignore")
-    path.write_text(body, encoding="utf-8")
-    time.sleep(WAIT if wait is None else wait)  # サイトに負荷をかけない
-    return body
+    return raw
 
 
 def _text(s):
