@@ -73,7 +73,8 @@ def _get(req):
                 raw = r.read()
             break
         except (TimeoutError, ConnectionError, urllib.error.URLError) as ex:
-            if attempt == 2 or (isinstance(ex, urllib.error.HTTPError) and ex.code < 500):
+            # サイト側が一時的に 400/429/5xx を返すことがあるので、それもやり直す（10月の変更を統合）
+            if attempt == 2 or (isinstance(ex, urllib.error.HTTPError) and ex.code < 500 and ex.code not in (400, 429)):
                 raise
             time.sleep(10 * (attempt + 1))
     return raw
