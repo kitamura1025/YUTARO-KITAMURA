@@ -377,7 +377,7 @@ def race_members_live(race_id):
         return {"race_id": race_id, "surface": "", "distance": 0, "going": "", "place": "", "field_size": 0}, []
     rd = _text(re.search(r'RaceData01">(.*?)</div>', t, re.S).group(1))
     sd = re.search(r"(芝|ダ|障)(\d+)m", rd)
-    gm = re.search(r"馬場:(良|稍|重|不)", rd)
+    gm = re.search(r"(?:馬場:|/)\s*(良|稍|重|不)", rd)  # 結果ページは「/ 稍 /」の形で「馬場:」が付かない
     corner = {}
     ct = re.search(r'Corner_Num">(.*?)</table>', t, re.S)
     if ct:
