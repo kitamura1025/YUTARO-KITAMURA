@@ -39,8 +39,12 @@ def pick_sets(line):
 
 def going_of(race_id):
     t = netkeiba.fetch(f"{netkeiba.RACE}/race/shutuba.html?race_id={race_id}", refresh=True)
-    rd = netkeiba._text(re.search(r'RaceData01">(.*?)</div>', t, re.S).group(1))
-    g = re.search(r"馬場:(良|稍|重|不)", rd)
+    blk = re.search(r'RaceData01">(.*?)</div>', t, re.S)
+    if not blk:
+        raise RuntimeError(f"{race_id}: 出馬表ページから馬場を読めなかった")
+    rd = netkeiba._text(blk.group(1))
+    # 旧表記「馬場:良」と新表記 <span class="Item03/04"> 重</span>（芝は03・ダートは04）の両方に対応
+    g = re.search(r"馬場:(良|稍|重|不)", rd) or re.search(r'class="Item0[34]">\s*(良|稍|重|不)', blk.group(1))
     weights = []
     for row in re.findall(r'<tr class="HorseList.*?</tr>', t, re.S):
         num = re.findall(r'<td class="Umaban\d*[^"]*"[^>]*>\s*(\d+)\s*<', row)
@@ -51,17 +55,26 @@ def going_of(race_id):
             weights.append(f"{num[0]}{name.group(1) if name else ''} {netkeiba._text(w.group(1))}")
         if num and ("Cancel" in row or "取消" in row or "除外" in row):
             weights.append(f"{num[0]}{name.group(1) if name else ''} 取消・除外")
-    return (g.group(1) if g else "良"), weights
+    if not g:  # 推測で「良」にしない（CLAUDE.md）
+        raise RuntimeError(f"{race_id}: 馬場状態が発表されていないか読めなかった")
+    return g.group(1), weights
 
 
 def main():
     for rid in sys.argv[1:]:
         path = Path(f"predictions/{rid}.md")
         old_line, old_hit = model_pick(path.read_text(encoding="utf-8")) if path.exists() else (None, None)
-        going, alerts = going_of(rid)
+        try:
+            going, alerts = going_of(rid)
+        except Exception as e:  # 取れなかったことをそのまま伝え、他のレースは続ける
+            print(f"### {rid} 馬場を取得できず予想せず: {e}\n", flush=True)
+            continue
         for attempt in range(2):  # 取得の一時的な失敗に備えて1回だけやり直す
-            res = subprocess.run([sys.executable, "predict.py", rid, "--going", going, "--quick"],
-                                 capture_output=True, text=True, timeout=1200)
+            try:
+                res = subprocess.run([sys.executable, "predict.py", rid, "--going", going, "--quick"],
+                                     capture_output=True, text=True, timeout=1200)
+            except subprocess.TimeoutExpired:  # 1レースの時間切れで他のレースを止めない
+                res = subprocess.CompletedProcess([], 1, "", "20分以内に終わらず時間切れ")
             if res.returncode == 0:
                 break
         if res.returncode != 0:
@@ -78,7 +91,7 @@ def main():
             changes.append(f"判定が {old_verdict}→{verdict}")
         if old_line and pick_sets(old_line) != pick_sets(line):
             changes.append(f"買い目が変更（前: {old_line}）")
-        print(f"### {rid[4:6]=='05' and '東京' or '京都'}{int(rid[-2:])}R {title}（馬場 {going} / オッズ {updated.group(1) if updated else '-'}）")
+        print(f"### {next((k for k, v in netkeiba.PLACES.items() if v == rid[4:6]), rid[4:6])}{int(rid[-2:])}R {title}（馬場 {going} / オッズ {updated.group(1) if updated else '-'}）")
         print(f"- 判定: **{verdict}**（的中確率 {hit}%）" + ("" if old_hit is None else f" ← 前回 {old_hit}%"))
         ev = re.search(r"期待回収率 (\d+)%", md.split("## モデル自動選択", 1)[1])
         ev = int(ev.group(1)) / 100 if ev else None
